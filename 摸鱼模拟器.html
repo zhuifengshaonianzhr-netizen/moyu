@@ -1,0 +1,870 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>摸鱼模拟器</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background: linear-gradient(to bottom, #87CEEB, #4facfe);
+            font-family: 'Microsoft YaHei', sans-serif;
+        }
+        
+        canvas {
+            display: block;
+            cursor: none;
+        }
+        
+        .instructions {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            color: rgba(255, 255, 255, 0.7);
+            font-size: 16px;
+            text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.5);
+            pointer-events: none;
+        }
+        
+        .cursor-effect {
+            position: absolute;
+            width: 40px;
+            height: 40px;
+            border: 2px solid rgba(255, 255, 255, 0.5);
+            border-radius: 50%;
+            pointer-events: none;
+            transform: translate(-50%, -50%);
+            transition: transform 0.2s ease-out;
+        }
+        
+        .feed-button {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            padding: 10px 20px;
+            background: rgba(255, 255, 255, 0.8);
+            border: none;
+            border-radius: 20px;
+            font-size: 16px;
+            color: #333;
+            cursor: pointer;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
+            transition: all 0.2s ease;
+            z-index: 10;
+        }
+        
+        .feed-button:hover {
+            background: rgba(255, 255, 255, 1);
+            transform: scale(1.05);
+        }
+        
+        .feed-button:active {
+            transform: scale(0.95);
+        }
+        
+        .add-fish-controls {
+            position: absolute;
+            top: 20px;
+            right: 120px;
+            display: flex;
+            gap: 10px;
+            z-index: 10;
+        }
+        
+        .fish-name-input {
+            padding: 8px 12px;
+            border: none;
+            border-radius: 20px;
+            font-size: 14px;
+            outline: none;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
+        }
+        
+        .add-fish-button {
+            padding: 8px 15px;
+            background: rgba(255, 255, 255, 0.8);
+            border: none;
+            border-radius: 20px;
+            font-size: 14px;
+            color: #333;
+            cursor: pointer;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
+            transition: all 0.2s ease;
+        }
+        
+        .add-fish-button:hover {
+            background: rgba(255, 255, 255, 1);
+            transform: scale(1.05);
+        }
+        
+        .add-fish-button:active {
+            transform: scale(0.95);
+        }
+    </style>
+</head>
+<body>
+    <canvas id="aquarium"></canvas>
+    <button class="feed-button" id="feedButton">投喂</button>
+    <div class="add-fish-controls">
+        <input type="text" id="fishNameInput" placeholder="输入鱼的名字" class="fish-name-input">
+        <button id="addFishButton" class="add-fish-button">增加小鱼</button>
+    </div>
+    <div class="instructions">用鼠标摸摸鱼吧 🐟 点击右上角"投喂"按钮喂鱼，或在右上方输入名字后点击"增加小鱼"按钮添加新鱼。小鱼们现在会互相躲避和交流！</div>
+    <div class="cursor-effect" id="cursorEffect"></div>
+
+    <script>
+        // 获取canvas和上下文
+        const canvas = document.getElementById('aquarium');
+        const ctx = canvas.getContext('2d');
+        const cursorEffect = document.getElementById('cursorEffect');
+        
+        // 设置canvas大小为全屏
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        
+        // 鱼类定义
+        class Fish {
+            constructor(x, y, name = null) {
+                this.x = x;
+                this.y = y;
+                this.originalSize = 0.8 + Math.random() * 0.4; // 鱼的原始大小
+                this.size = this.originalSize;
+                this.speed = 0.5 + Math.random() * 1.5; // 游泳速度
+                this.angle = Math.random() * Math.PI * 2; // 游泳方向
+                this.turnSpeed = (Math.random() - 0.5) * 0.05; // 转向速度
+                
+                // 随机颜色
+                const colors = ['#FF9AA2', '#FFB7B2', '#FFDAC1', '#E2F0CB', '#B5EAD7', '#C7CEEA', '#F8B195', '#F67280'];
+                this.color = colors[Math.floor(Math.random() * colors.length)];
+                
+                // 如果提供了名字则使用，否则使用随机名字
+                if (name) {
+                    this.name = name;
+                } else {
+                    const fishNames = ['小花', '泡泡', '豆豆', '米粒', '小七', '阿福', '贝贝', '团团', '圆圆', '跳跳', '游游', '乐乐', '甜甜', '毛毛', '皮皮'];
+                    this.name = fishNames[Math.floor(Math.random() * fishNames.length)];
+                }
+                
+                this.tailAngle = 0; // 尾巴摆动角度
+                this.isScared = false; // 是否受惊
+                this.scareTimer = 0; // 受惊计时器
+                this.interactionTimer = 0; // 互动计时器
+                this.brightness = 0; // 亮度变化
+                this.isDragging = false; // 是否正在被拖拽
+            }
+            
+            // 更新鱼的位置和状态
+            update(mouseX, mouseY, allFishes) {
+                // 如果正在被拖拽，则不执行正常的游泳行为
+                if (this.isDragging) {
+                    // 更新尾巴摆动
+                    this.tailAngle += 0.2;
+                    return;
+                }
+                
+                // 更新受惊状态
+                if (this.isScared) {
+                    this.scareTimer--;
+                    if (this.scareTimer <= 0) {
+                        this.isScared = false;
+                        this.size = this.originalSize;
+                    }
+                }
+                
+                // 更新互动状态
+                if (this.interactionTimer > 0) {
+                    this.interactionTimer--;
+                    if (this.interactionTimer <= 0) {
+                        this.size = this.originalSize;
+                        this.brightness = 0;
+                    }
+                }
+                
+                // 计算与鼠标的距离
+                const dx = this.x - mouseX;
+                const dy = this.y - mouseY;
+                const mouseDistance = Math.sqrt(dx * dx + dy * dy);
+                
+                // 鼠标互动范围（50像素）
+                const interactionRadius = 50;
+                
+                // 如果鼠标靠近鱼
+                if (mouseDistance < interactionRadius && !this.isScared) {
+                    // 鱼会轻微放大1.2倍
+                    this.size = this.originalSize * 1.2;
+                    this.interactionTimer = 10; // 保持互动状态
+                    
+                    // 播放透明波纹动画
+                    createRipple(mouseX, mouseY);
+                    
+                    // 暂时加速或转向游走
+                    this.turnSpeed = (Math.random() - 0.5) * 0.2;
+                }
+                
+                // 鱼之间的互动 - 躲避其他鱼
+                const avoidanceRadius = 60; // 躲避半径
+                let avoidanceForceX = 0;
+                let avoidanceForceY = 0;
+                let nearbyFishCount = 0;
+                
+                // 遍历所有鱼，计算躲避力
+                for (const otherFish of allFishes) {
+                    // 不与自己互动
+                    if (otherFish === this) continue;
+                    
+                    const fishDx = this.x - otherFish.x;
+                    const fishDy = this.y - otherFish.y;
+                    const fishDistance = Math.sqrt(fishDx * fishDx + fishDy * fishDy);
+                    
+                    // 如果在躲避范围内
+                    if (fishDistance < avoidanceRadius && fishDistance > 0) {
+                        // 计算躲避力（距离越近力越大）
+                        const force = (avoidanceRadius - fishDistance) / avoidanceRadius;
+                        avoidanceForceX += (fishDx / fishDistance) * force * 0.5;
+                        avoidanceForceY += (fishDy / fishDistance) * force * 0.5;
+                        nearbyFishCount++;
+                    }
+                }
+                
+                // 如果有其他鱼在附近，应用躲避力
+                if (nearbyFishCount > 0) {
+                    // 调整角度以避开其他鱼
+                    const avoidanceAngle = Math.atan2(avoidanceForceY, avoidanceForceX);
+                    this.angle += (avoidanceAngle - this.angle) * 0.1;
+                    
+                    // 可能稍微加快速度
+                    this.turnSpeed += (Math.random() - 0.5) * 0.02;
+                }
+                
+                // 增加随机性 - 随机改变方向
+                if (Math.random() < 0.03) { // 增加概率到3%随机改变方向
+                    this.turnSpeed += (Math.random() - 0.5) * 0.08; // 适当增加随机转向速度
+                }
+                
+                // 增加随机性 - 随机速度变化
+                if (Math.random() < 0.015) { // 增加概率到1.5%随机改变速度
+                    this.speed = Math.max(0.3, Math.min(3.0, this.speed + (Math.random() - 0.5) * 0.25)); // 稍微增加速度变化幅度
+                }
+                
+                // 增加随机性 - 偶尔大幅改变方向，防止转圈
+                if (Math.random() < 0.005) { // 0.5%的概率大幅改变方向
+                    this.angle += (Math.random() - 0.5) * Math.PI; // 随机改变角度（-90°到+90°）
+                    this.turnSpeed = (Math.random() - 0.5) * 0.05; // 重置转向速度
+                }
+                
+                // 更新尾巴摆动
+                this.tailAngle += 0.2;
+                
+                // 更新方向
+                this.angle += this.turnSpeed;
+                
+                // 根据是否受惊设置速度
+                const currentSpeed = this.isScared ? this.speed * 3 : this.speed;
+                
+                // 更新位置
+                this.x += Math.cos(this.angle) * currentSpeed;
+                this.y += Math.sin(this.angle) * currentSpeed;
+                
+                // 边界检测和反弹（改进版）- 扩大游动范围
+                const margin = 20; // 减小边界距离，扩大游动范围
+                const turnFactor = 0.06; // 进一步减小转向因子
+                
+                if (this.x < margin) {
+                    this.x = margin;
+                    this.angle = Math.PI - this.angle;
+                    // 限制转向速度，防止累积，并增加随机性
+                    this.turnSpeed = Math.max(-0.1, Math.min(0.1, this.turnSpeed + (Math.random() - 0.5) * turnFactor));
+                } else if (this.x > canvas.width - margin) {
+                    this.x = canvas.width - margin;
+                    this.angle = Math.PI - this.angle;
+                    // 限制转向速度，防止累积，并增加随机性
+                    this.turnSpeed = Math.max(-0.1, Math.min(0.1, this.turnSpeed + (Math.random() - 0.5) * turnFactor));
+                }
+                
+                if (this.y < margin) {
+                    this.y = margin;
+                    this.angle = -this.angle;
+                    // 限制转向速度，防止累积，并增加随机性
+                    this.turnSpeed = Math.max(-0.1, Math.min(0.1, this.turnSpeed + (Math.random() - 0.5) * turnFactor));
+                } else if (this.y > canvas.height - margin) {
+                    this.y = canvas.height - margin;
+                    this.angle = -this.angle;
+                    // 限制转向速度，防止累积，并增加随机性
+                    this.turnSpeed = Math.max(-0.1, Math.min(0.1, this.turnSpeed + (Math.random() - 0.5) * turnFactor));
+                }
+                
+                // 确保鱼不会完全停止移动，并增加随机性
+                if (Math.abs(this.turnSpeed) < 0.001) {
+                    this.turnSpeed = (Math.random() - 0.5) * 0.015; // 稍微增加随机转向幅度
+                }
+                
+                // 限制最大转向速度，防止原地转圈
+                this.turnSpeed = Math.max(-0.15, Math.min(0.15, this.turnSpeed));
+                
+                // 防止鱼长时间保持同一方向，偶尔改变角度
+                if (Math.random() < 0.001) { // 0.1%的概率小幅改变角度
+                    this.angle += (Math.random() - 0.5) * 0.2; // 小幅改变角度
+                }
+            }
+            
+            // 绘制鱼
+            draw() {
+                ctx.save();
+                
+                // 应用亮度变化
+                if (this.brightness > 0) {
+                    ctx.filter = `brightness(${100 + this.brightness}%)`;
+                }
+                
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.angle);
+                ctx.scale(this.size, this.size);
+                
+                // 绘制鱼身（椭圆）
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.ellipse(0, 0, 20, 10, 0, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // 绘制尾巴
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                const tailWaving = Math.sin(this.tailAngle) * 3;
+                ctx.moveTo(-15, 0);
+                ctx.lineTo(-30, -7 + tailWaving);
+                ctx.lineTo(-30, 7 + tailWaving);
+                ctx.closePath();
+                ctx.fill();
+                
+                // 绘制眼睛
+                ctx.fillStyle = '#000';
+                ctx.beginPath();
+                ctx.arc(10, -2, 2, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // 绘制名字
+                ctx.restore(); // 恢复坐标系以便正确绘制文字
+                ctx.save();
+                ctx.font = '12px Microsoft YaHei';
+                ctx.fillStyle = '#000';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'bottom';
+                ctx.fillText(this.name, this.x, this.y - 15);
+                ctx.restore();
+            }
+            
+            // 处理被点击事件
+            click() {
+                // 鱼会发光（亮度+50%）并快速游走
+                this.brightness = 50;
+                this.isScared = true;
+                this.scareTimer = 60; // 60帧后恢复正常
+                this.size = this.originalSize * 1.5;
+                
+                // 快速改变方向
+                this.angle = Math.random() * Math.PI * 2;
+                this.turnSpeed = (Math.random() - 0.5) * 0.3;
+            }
+            
+            // 鱼群行为
+            flock(allFishes) {
+                const perceptionRadius = 80; // 减小感知半径使行为更局部化
+                let alignmentX = 0;
+                let alignmentY = 0;
+                let cohesionX = 0;
+                let cohesionY = 0;
+                let separationX = 0;
+                let separationY = 0;
+                let total = 0;
+                
+                // 计算邻近的鱼
+                for (const other of allFishes) {
+                    if (other !== this) {
+                        const dx = this.x - other.x;
+                        const dy = this.y - other.y;
+                        const distance = Math.sqrt(dx * dx + dy * dy);
+                        
+                        if (distance < perceptionRadius && distance > 0) {
+                            // 对齐行为 - 与邻近鱼的方向对齐
+                            alignmentX += Math.cos(other.angle);
+                            alignmentY += Math.sin(other.angle);
+                            
+                            // 聚集行为 - 向邻近鱼的中心移动
+                            cohesionX += other.x;
+                            cohesionY += other.y;
+                            
+                            // 分离行为 - 避免与邻近鱼碰撞
+                            if (distance < 30) { // 减小分离距离
+                                separationX += dx / distance;
+                                separationY += dy / distance;
+                            }
+                            
+                            total++;
+                        }
+                    }
+                }
+                
+                if (total > 0) {
+                    // 平均化对齐力
+                    alignmentX /= total;
+                    alignmentY /= total;
+                    
+                    // 平均化聚集力
+                    cohesionX /= total;
+                    cohesionY /= total;
+                    cohesionX = cohesionX - this.x;
+                    cohesionY = cohesionY - this.y;
+                    
+                    // 计算目标角度
+                    const targetAlignmentAngle = Math.atan2(alignmentY, alignmentX);
+                    const targetCohesionAngle = Math.atan2(cohesionY, cohesionX);
+                    const targetSeparationAngle = Math.atan2(separationY, separationX);
+                    
+                    // 计算转向力（改为影响turnSpeed而不是直接修改angle）
+                    const alignmentWeight = 0.02;
+                    const cohesionWeight = 0.01;
+                    const separationWeight = 0.05;
+                    
+                    // 计算与目标角度的差异
+                    let alignmentDiff = targetAlignmentAngle - this.angle;
+                    let cohesionDiff = targetCohesionAngle - this.angle;
+                    let separationDiff = targetSeparationAngle - this.angle;
+                    
+                    // 规范化角度差异到[-π, π]范围
+                    while (alignmentDiff > Math.PI) alignmentDiff -= 2 * Math.PI;
+                    while (alignmentDiff < -Math.PI) alignmentDiff += 2 * Math.PI;
+                    while (cohesionDiff > Math.PI) cohesionDiff -= 2 * Math.PI;
+                    while (cohesionDiff < -Math.PI) cohesionDiff += 2 * Math.PI;
+                    while (separationDiff > Math.PI) separationDiff -= 2 * Math.PI;
+                    while (separationDiff < -Math.PI) separationDiff += 2 * Math.PI;
+                    
+                    // 应用鱼群行为力到转向速度
+                    this.turnSpeed += alignmentDiff * alignmentWeight; // 对齐
+                    this.turnSpeed += cohesionDiff * cohesionWeight; // 聚集
+                    this.turnSpeed += separationDiff * separationWeight; // 分离
+                    
+                    // 添加一些随机性使行为更自然
+                    this.turnSpeed += (Math.random() - 0.5) * 0.005;
+                }
+            }
+            
+            // 鱼之间的交流 - 当鱼靠近时产生小波纹
+            communicate(allFishes) {
+                const communicationRadius = 50;
+                // 有一定概率产生交流效果，避免过于频繁
+                if (Math.random() < 0.005) {
+                    for (const other of allFishes) {
+                        if (other !== this) {
+                            const dx = this.x - other.x;
+                            const dy = this.y - other.y;
+                            const distance = Math.sqrt(dx * dx + dy * dy);
+                            
+                            // 如果鱼在交流范围内
+                            if (distance < communicationRadius && distance > 0) {
+                                // 在两鱼之间的中点产生小波纹
+                                const midX = (this.x + other.x) / 2;
+                                const midY = (this.y + other.y) / 2;
+                                createRipple(midX, midY);
+                                break; // 只与一条鱼交流，避免过多波纹
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        
+        // 波纹效果类
+        class Ripple {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.radius = 0;
+                this.maxRadius = 30;
+                this.alpha = 1;
+            }
+            
+            update() {
+                this.radius += 1.5;
+                this.alpha -= 0.02;
+                return this.alpha > 0;
+            }
+            
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.strokeStyle = `rgba(255, 255, 255, ${this.alpha})`;
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
+        
+        // 气泡类
+        class Bubble {
+            constructor() {
+                this.reset();
+            }
+            
+            reset() {
+                this.x = Math.random() * canvas.width;
+                this.y = canvas.height + Math.random() * 50;
+                this.size = 2 + Math.random() * 8;
+                this.speed = 0.5 + Math.random() * 1.5;
+                this.alpha = 0.3 + Math.random() * 0.4;
+            }
+            
+            update() {
+                this.y -= this.speed;
+                if (this.y < -20) {
+                    this.reset();
+                }
+            }
+            
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+        
+        // 鱼食类
+        class Food {
+            constructor() {
+                this.x = Math.random() * canvas.width;
+                this.y = -10; // 从顶部开始
+                this.size = 5 + Math.random() * 5;
+                this.speed = 1 + Math.random() * 2;
+                this.eaten = false; // 是否被吃掉
+            }
+            
+            update() {
+                // 向下移动
+                this.y += this.speed;
+                
+                // 如果超出画布底部，标记为被吃掉（用于清理）
+                if (this.y > canvas.height + 20) {
+                    this.eaten = true;
+                }
+            }
+            
+            draw() {
+                ctx.save();
+                ctx.fillStyle = '#FFD700'; // 金黄色鱼食
+                ctx.beginPath();
+                // 绘制圆形鱼食
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+        
+        // 游戏变量
+        let fishes = [];
+        let ripples = [];
+        let bubbles = [];
+        let foods = []; // 鱼食数组
+        let mouseX = 0;
+        let mouseY = 0;
+        let draggedFish = null; // 当前被拖拽的鱼
+        let dragOffsetX = 0; // 拖拽偏移量X
+        let dragOffsetY = 0; // 拖拽偏移量Y
+        
+        // 创建波纹效果
+        function createRipple(x, y) {
+            ripples.push(new Ripple(x, y));
+        }
+        
+        // 创建鱼食
+        function createFood() {
+            // 每次投喂创建1-3个鱼食
+            const foodCount = 1 + Math.floor(Math.random() * 3);
+            for (let i = 0; i < foodCount; i++) {
+                foods.push(new Food());
+            }
+        }
+        
+        // 添加新鱼
+        function addFish(name = null) {
+            // 随机生成鱼的位置，确保不与现有鱼重叠
+            let x, y, overlapping;
+            let attempts = 0;
+            const maxAttempts = 100; // 增加最大尝试次数
+            
+            do {
+                overlapping = false;
+                x = 50 + Math.random() * (canvas.width - 100);
+                y = 50 + Math.random() * (canvas.height - 100);
+                
+                // 检查是否与其他鱼重叠
+                for (const fish of fishes) {
+                    const dx = fish.x - x;
+                    const dy = fish.y - y;
+                    const distance = Math.sqrt(dx * dx + dy * dy);
+                    if (distance < 50) {
+                        overlapping = true;
+                        break;
+                    }
+                }
+                
+                attempts++;
+                // 如果尝试次数过多，放宽重叠条件
+                if (attempts > maxAttempts / 2) {
+                    break;
+                }
+            } while (overlapping && attempts < maxAttempts);
+            
+            // 创建新鱼并添加到鱼群数组
+            const newFish = new Fish(x, y, name);
+            fishes.push(newFish);
+            
+            // 确保新鱼至少可见
+            if (fishes.length > 0) {
+                console.log("当前鱼的数量: " + fishes.length);
+            }
+        }
+        
+        // 检查鼠标是否在鱼身上
+        function isMouseOnFish(fish, mouseX, mouseY) {
+            const dx = fish.x - mouseX;
+            const dy = fish.y - mouseY;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+            return distance < 25; // 25像素的点击范围
+        }
+        
+        // 初始化游戏
+        function initGame() {
+            resizeCanvas();
+            
+            // 清空现有数组
+            fishes = [];
+            ripples = [];
+            bubbles = [];
+            foods = [];
+            
+            // 创建鱼（默认10条，可以通过修改这个数字来调整鱼的数量）
+            const fishCount = 10;
+            for (let i = 0; i < fishCount; i++) {
+                // 确保鱼不会重叠生成
+                let x, y, overlapping;
+                let attempts = 0;
+                const maxAttempts = 100; // 增加最大尝试次数
+                
+                do {
+                    overlapping = false;
+                    x = 50 + Math.random() * (canvas.width - 100);
+                    y = 50 + Math.random() * (canvas.height - 100);
+                    
+                    // 检查是否与其他鱼重叠
+                    for (const fish of fishes) {
+                        const dx = fish.x - x;
+                        const dy = fish.y - y;
+                        const distance = Math.sqrt(dx * dx + dy * dy);
+                        if (distance < 50) {
+                            overlapping = true;
+                            break;
+                        }
+                    }
+                    
+                    attempts++;
+                    // 如果尝试次数过多，放宽重叠条件
+                    if (attempts > maxAttempts / 2) {
+                        break;
+                    }
+                } while (overlapping && attempts < maxAttempts);
+                
+                fishes.push(new Fish(x, y));
+            }
+            
+            // 创建气泡（可以通过修改这个数字来调整气泡的数量）
+            const bubbleCount = 15;
+            for (let i = 0; i < bubbleCount; i++) {
+                bubbles.push(new Bubble());
+            }
+            
+            // 开始游戏循环
+            gameLoop();
+        }
+        
+        // 游戏主循环
+        function gameLoop() {
+            // 清空画布
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // 绘制背景渐变
+            const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            gradient.addColorStop(0, '#87CEEB'); // 天蓝色
+            gradient.addColorStop(1, '#4facfe'); // 浅蓝色
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // 调试信息：显示当前鱼的数量
+            ctx.save();
+            ctx.font = '14px Microsoft YaHei';
+            ctx.fillStyle = '#000';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'top';
+            ctx.fillText('鱼的数量: ' + fishes.length, 10, 10);
+            ctx.restore();
+            
+            // 更新和绘制气泡
+            for (const bubble of bubbles) {
+                bubble.update();
+                bubble.draw();
+            }
+            
+            // 更新和绘制鱼食
+            for (let i = foods.length - 1; i >= 0; i--) {
+                const food = foods[i];
+                food.update();
+                food.draw();
+                
+                // 如果鱼食被吃掉或超出画布，移除它
+                if (food.eaten) {
+                    foods.splice(i, 1);
+                }
+            }
+            
+            // 更新和绘制鱼
+            // 首先让所有鱼计算鱼群行为
+            for (const fish of fishes) {
+                fish.flock(fishes);
+            }
+            
+            // 然后更新、交流和绘制每条鱼
+            for (const fish of fishes) {
+                fish.update(mouseX, mouseY, fishes);
+                fish.communicate(fishes);
+                fish.draw();
+                
+                // 检查鱼是否吃到鱼食
+                for (let i = foods.length - 1; i >= 0; i--) {
+                    const food = foods[i];
+                    const dx = fish.x - food.x;
+                    const dy = fish.y - food.y;
+                    const distance = Math.sqrt(dx * dx + dy * dy);
+                    
+                    // 如果鱼与鱼食距离足够近，鱼就吃掉鱼食
+                    if (distance < 30 && !food.eaten) {
+                        food.eaten = true;
+                        // 鱼吃掉食物后稍微变大一点
+                        fish.size = Math.min(fish.originalSize * 1.3, fish.originalSize + 0.5);
+                        // 2秒后恢复原大小
+                        setTimeout(() => {
+                            if (fish.size > fish.originalSize) {
+                                fish.size = fish.originalSize;
+                            }
+                        }, 2000);
+                    }
+                }
+            }
+            
+            // 更新和绘制波纹
+            for (let i = ripples.length - 1; i >= 0; i--) {
+                if (ripples[i].update()) {
+                    ripples[i].draw();
+                } else {
+                    ripples.splice(i, 1);
+                }
+            }
+            
+            requestAnimationFrame(gameLoop);
+        }
+        
+        // 鼠标移动事件
+        canvas.addEventListener('mousemove', (e) => {
+            mouseX = e.clientX;
+            mouseY = e.clientY;
+            
+            // 更新自定义光标位置
+            cursorEffect.style.left = mouseX + 'px';
+            cursorEffect.style.top = mouseY + 'px';
+            
+            // 检查是否在鱼上悬停
+            let isOverFish = false;
+            for (const fish of fishes) {
+                if (isMouseOnFish(fish, mouseX, mouseY)) {
+                    isOverFish = true;
+                    break;
+                }
+            }
+            
+            // 根据是否在鱼上悬停改变光标样式
+            canvas.style.cursor = isOverFish ? 'pointer' : 'none';
+            
+            // 如果正在拖拽鱼，则更新鱼的位置
+            if (draggedFish) {
+                draggedFish.x = mouseX - dragOffsetX;
+                draggedFish.y = mouseY - dragOffsetY;
+                // 拖拽时暂停鱼的正常行为
+                draggedFish.isDragging = true;
+            }
+        });
+        
+        // 鼠标按下事件
+        canvas.addEventListener('mousedown', (e) => {
+            const clickX = e.clientX;
+            const clickY = e.clientY;
+            
+            // 检查是否点击到了鱼
+            for (const fish of fishes) {
+                if (isMouseOnFish(fish, clickX, clickY)) {
+                    draggedFish = fish;
+                    // 计算拖拽偏移量，使鱼不会跳到鼠标中心
+                    dragOffsetX = clickX - fish.x;
+                    dragOffsetY = clickY - fish.y;
+                    // 触发点击效果
+                    fish.click();
+                    break;
+                }
+            }
+        });
+        
+        // 鼠标释放事件
+        canvas.addEventListener('mouseup', () => {
+            if (draggedFish) {
+                // 恢复鱼的正常行为
+                draggedFish.isDragging = false;
+                draggedFish = null;
+            }
+        });
+        
+        // 鼠标离开画布事件
+        canvas.addEventListener('mouseleave', () => {
+            if (draggedFish) {
+                // 恢复鱼的正常行为
+                draggedFish.isDragging = false;
+                draggedFish = null;
+            }
+        });
+        
+        // 投喂按钮事件
+        document.getElementById('feedButton').addEventListener('click', () => {
+            createFood();
+        });
+        
+        // 增加小鱼按钮事件
+        document.getElementById('addFishButton').addEventListener('click', () => {
+            const nameInput = document.getElementById('fishNameInput');
+            const name = nameInput.value.trim() || null; // 如果输入为空则使用null
+            addFish(name);
+            nameInput.value = ''; // 清空输入框
+        });
+        
+        // 窗口大小调整事件
+        window.addEventListener('resize', resizeCanvas);
+        
+        // 页面加载完成后初始化游戏
+        window.addEventListener('load', initGame);
+    </script>
+</body>
+</html>
